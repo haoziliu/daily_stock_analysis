@@ -193,7 +193,7 @@
                         <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 mb-3 border-b border-gray-100">
                                 <div class="flex items-center gap-3">
-                                    <span :class="['text-base font-black px-3 py-1 rounded-lg text-white shadow-sm', getOverallScore(current) >= 60 ? 'bg-green-600' : (getOverallScore(current) >= 40 ? 'bg-slate-600' : 'bg-red-600')]">
+                                    <span :class="['text-base font-black px-3 py-1 rounded-lg text-white shadow-sm', getAdviceBadgeClass(current)]">
                                         {{ getDisplayAdvice(current) }}
                                     </span>
                                     <span v-if="isMarketGuardrailApplied(current)" class="text-xs bg-amber-50 text-amber-700 font-semibold px-2.5 py-1 rounded-md border border-amber-200/70 flex items-center gap-1" title="个股技术面偏多，因大盘环境偏谨慎已由风控系统主动软化为防守评级">
@@ -939,6 +939,24 @@
 
                 const getDisplayAdvice = (item) => {
                     return item?.dashboard?.operation_advice || item?.operation_advice || '暂无建议'
+                }
+
+                const getAdviceBadgeClass = (item) => {
+                    const advice = getDisplayAdvice(item);
+                    if (advice.includes('买') || advice.includes('加仓')) {
+                        return 'bg-green-600';
+                    }
+                    if (advice.includes('卖') || advice.includes('清仓')) {
+                        return 'bg-red-600';
+                    }
+                    if (advice.includes('减')) {
+                        return 'bg-amber-600';
+                    }
+                    if (advice.includes('观望') || advice.includes('持有')) {
+                        return 'bg-slate-600';
+                    }
+                    const score = getOverallScore(item);
+                    return score >= 60 ? 'bg-green-600' : (score >= 40 ? 'bg-slate-600' : 'bg-red-600');
                 }
 
                 const getDecisionLabel = (item) => {

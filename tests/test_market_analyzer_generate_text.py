@@ -4502,6 +4502,32 @@ Index text.
         assert snapshot["dimensions"]["limit"] == {"score": 50, "available": False}
         assert snapshot["score"] == 56
 
+    def test_market_light_snapshot_excludes_vix_from_average_index_change(self):
+        from src.core.market_profile import US_PROFILE
+        from src.market_analyzer import MarketIndex, MarketOverview
+
+        ma = self._make_market_analyzer_with_mock_generate_text(return_value="review")
+        ma.region = "us"
+        ma.profile = US_PROFILE
+        ma.config.report_language = "zh"
+        overview = MarketOverview(
+            date="2026-10-20",
+            indices=[
+                MarketIndex(code="DJI", name="道琼斯", current=52000, change_pct=1.0),
+                MarketIndex(code="SPX", name="标普500", current=7700, change_pct=0.2),
+                MarketIndex(code="IXIC", name="纳斯达克", current=26000, change_pct=0.0),
+                MarketIndex(code="VIX", name="恐慌指数", current=17.3, change_pct=-6.0),
+            ],
+        )
+
+        snapshot = ma.build_market_light_snapshot(overview)
+
+        # 股票指数平均涨跌幅 = (1.0 + 0.2 + 0.0) / 3 = +0.40%
+        # index_score = 50 + 0.40 * 12 = 54.8 -> 55 分（黄灯），若 VIX 混入则为负值 (35分红灯)
+        assert snapshot["score"] == 54
+        assert snapshot["status"] == "yellow"
+        assert any("主要指数平均涨跌幅 +0.40%" in r for r in snapshot["reasons"])
+
     @pytest.mark.parametrize(
         ("region", "profile_name", "index_code", "index_name"),
         [
