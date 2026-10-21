@@ -942,6 +942,7 @@
                 }
 
                 const getAdviceBadgeClass = (item) => {
+                    if (!item) return 'bg-slate-600';
                     const advice = getDisplayAdvice(item);
                     if (advice.includes('买') || advice.includes('加仓')) {
                         return 'bg-green-600';
@@ -1068,7 +1069,7 @@
                     reports, updateTime, marketReview, selectedIndex, current, loading, parsedMarkdown,
                     visibleReports, activeTab, activeRiskStyle, showDetails, getRangePercent,
                     getScoreColor, getAdviceColor, getOverallScore, getPrice, getChangePct,
-                    getDisplayAdvice, getDecisionLabel, getTrendScore, getRiskCount,
+                    getDisplayAdvice, getAdviceBadgeClass, getDecisionLabel, getTrendScore, getRiskCount,
                     getPrimarySummary, getSentimentScore, hasHistory,
                     getStyleSuggestedPosition, getStylePositionAdvice, getStyleStopLoss, getStyleRiskControl,
                     getStyleLabel, getStyleBadgeClass, isMarketGuardrailApplied, getHotTopicList
