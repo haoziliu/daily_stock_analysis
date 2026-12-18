@@ -209,6 +209,7 @@ def test_convergence_builtin_asset_contracts_match_actual_factory():
         "get_stock_info": ("stock",), "get_capital_flow": ("stock",),
         "analyze_trend": ("stock", "index"), "calculate_ma": ("stock", "index"),
         "get_volume_analysis": ("stock", "index"), "analyze_pattern": ("stock", "index"),
+        "calculate_quant_factors": ("stock", "index"),
         "search_stock_news": ("stock", "index"), "search_comprehensive_intel": ("stock", "index"),
         "get_stock_backtest_summary": ("stock",),
     }
@@ -430,7 +431,7 @@ def test_convergence_targets_do_not_mix_across_real_tool_threads(chat_stock_inde
                        {"canonical": "sh000001", "type": "index", "code": "sh000001"}]
 
 
-@pytest.mark.parametrize("tool_name", ["get_daily_history", "analyze_trend", "calculate_ma", "get_volume_analysis", "analyze_pattern"])
+@pytest.mark.parametrize("tool_name", ["get_daily_history", "analyze_trend", "calculate_ma", "get_volume_analysis", "analyze_pattern", "calculate_quant_factors"])
 def test_convergence_analysis_family_reads_only_bound_index_cache(db, chat_stock_index, monkeypatch, tool_name):
     from datetime import date, timedelta
     import pandas as pd
@@ -1219,18 +1220,28 @@ def test_actual_chat_api_auth_runs_before_clarification_and_identity(actual_chat
     assert snapshot["session_generation"] is None and snapshot["messages"] == []
 
 
-@pytest.mark.parametrize("stream, arch", [(False, "single"), (True, "multi")])
-def test_actual_chat_api_clarification_preserves_codex_unsupported_boundary(actual_chat_api, db, stream, arch):
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("message", ["分析sh000001", "风险呢"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_actual_chat_api_retired_backend_rejects_before_acceptance(actual_chat_api, db, stream, message, existing):
     client, requests, config = actual_chat_api
+    from src.services.agent_chat_session_service import AgentChatSessionService
+
+    service = AgentChatSessionService(db)
+    session_id = "retired-session"
+    if existing:
+        service.commit_user_turn(service.prepare_session_turn(config, session_id, "分析600519", ["ma_golden_cross"]))
+    before = db.read_chat_session_snapshot(session_id)
     config.agent_backend = "codex_app_server"
-    config.agent_arch = arch
     response = client.post("/api/v1/agent/chat" + ("/stream" if stream else ""), json={
-        "session_id": "unsupported-clarify", "message": "风险呢", "skills": [],
+        "session_id": session_id, "message": message, "skills": [],
+        **({"session_generation": before["session_generation"]} if existing else {}),
     })
     assert response.status_code == 400 and requests == []
-    assert response.json()["error"] == ("unsupported_agent_arch" if arch == "multi" else "capability_unsupported")
-    snapshot = db.read_chat_session_snapshot("unsupported-clarify")
-    assert snapshot["session_generation"] is None and snapshot["messages"] == []
+    assert response.json()["error"] == "backend_removed"
+    assert "已移除" in response.json()["message"]
+    assert "text/event-stream" not in response.headers.get("content-type", "")
+    assert db.read_chat_session_snapshot(session_id) == before
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -1262,37 +1273,6 @@ def test_actual_multi_api_general_question_keeps_null_and_real_guard_denies_gues
                for rows in messages_seen for row in rows if row["role"] == "tool")
     current = db.read_chat_session_snapshot("multi-api-general")
     assert current["active_stock_context"] is None
-    assert [row["role"] for row in current["messages"]] == ["user", "assistant"]
-
-
-@pytest.mark.parametrize("error_code", [None, "backend_failure", "timeout", "cancelled"])
-def test_actual_codex_factory_api_consumes_strict_accepted_snapshot_without_real_runtime(
-    actual_chat_api, db, monkeypatch, error_code,
-):
-    from src.agent.agent_backend import AgentRunResult
-    from src.agent.codex_agent_backend import CodexAgentBackend
-
-    client, requests, config = actual_chat_api
-    config.agent_backend = "codex_app_server"
-    calls = []
-    def controlled_runtime(_self, request):
-        calls.append(request)
-        return AgentRunResult(success=error_code is None, final_answer="fixture" if error_code is None else "",
-                              backend="codex_app_server", error_code=error_code, error_message=error_code)
-    monkeypatch.setattr(CodexAgentBackend, "run", controlled_runtime)
-    response = client.post("/api/v1/agent/chat/stream", json={
-        "session_id": "codex-api-state", "message": "分析sh000001", "skills": [],
-    })
-    assert response.status_code == 200 and requests == [] and len(calls) == 1
-    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
-    assert [event["type"] for event in events] == ["accepted", "done"]
-    assert events[0]["active_stock_context"]["canonical_id"] == "sh000001"
-    assert events[0]["active_stock_context"]["asset_type"] == "index"
-    assert events[-1]["success"] is (error_code is None) and events[-1]["error_code"] == error_code
-    assert calls[0].stock_scope.strict and calls[0].stock_scope.identities[0].canonical_id == "sh000001"
-    current = db.read_chat_session_snapshot("codex-api-state")
-    assert current["session_state_version"] == 1 and current["selected_skill_ids"] == []
-    assert current["active_stock_context"]["asset_type"] == "index"
     assert [row["role"] for row in current["messages"]] == ["user", "assistant"]
 
 
@@ -1828,7 +1808,8 @@ def test_real_daily_history_read_keeps_guard_identity(db, monkeypatch, token, ch
     if expected_price is None:
         # A registry mutation after the common boundary cannot reclassify this
         # call. A missing index cache uses the frozen index provider target.
-        assert result[2] is True
+        assert result[2] is False
+        assert payload["error"] == "No historical data available for sh000001"
         assert external_calls[0][1]["analysis_target"].canonical_id == "sh000001"
     else:
         assert result[2] is True
@@ -1859,7 +1840,8 @@ def test_legacy_history_read_preserves_existing_stock_and_index_cache_routes(db,
         assert set(frame["close"]) == {price}
 
 
-def test_strict_history_fallback_routes_frozen_target_and_writes_only_index(db, monkeypatch):
+@pytest.mark.parametrize("target_day,bar_day", [(9, "2026-10-09"), (6, "2026-09-30")])
+def test_strict_history_fallback_routes_frozen_target_and_writes_only_index(db, monkeypatch, target_day, bar_day):
     from datetime import date, timedelta
     import pandas as pd
     from data_provider.base import DataFetcherManager
@@ -1869,7 +1851,9 @@ def test_strict_history_fallback_routes_frozen_target_and_writes_only_index(db, 
     from src.agent.tools.registry import ToolRegistry
     from src.services import history_loader, stock_list_parser
 
-    target = date(2026, 10, 6)
+    # A frozen National Day holiday can only return the preceding session's close.
+    target = date(2026, 10, target_day)
+    bar_date = date.fromisoformat(bar_day)
     registry = stock_list_parser.default_index_registry()
     identity = StockIdentity.from_code("sh000001", registry)
     stock_bars = pd.DataFrame([{"date": target - timedelta(days=i), "close": 111} for i in range(30)])
@@ -1883,7 +1867,11 @@ def test_strict_history_fallback_routes_frozen_target_and_writes_only_index(db, 
 
     def fetch_index(parsed, **kwargs):
         calls.append(parsed)
-        return pd.DataFrame([{"date": target, "close": 333}]), "controlled-index"
+        rows = [{"date": bar_date, "close": 333}]
+        if target != bar_date:
+            # A provider may append a non-final quote at the requested cutoff.
+            rows.append({"date": target, "close": 444})
+        return pd.DataFrame(rows), "controlled-index"
 
     monkeypatch.setattr(manager, "_get_cn_index_daily_data", fetch_index)
 
@@ -1910,7 +1898,8 @@ def test_strict_history_fallback_routes_frozen_target_and_writes_only_index(db, 
     assert [(item.asset_type, item.canonical_id) for item in calls] == [("index", "sh000001")]
     assert json.loads(result[1])["data"][0]["close"] == 333
     assert {row.close for row in db.get_data_range("000001", target - timedelta(days=40), target)} == {111}
-    assert [row.close for row in db.get_data_range("sh000001", target - timedelta(days=40), target)] == [333]
+    saved = db.get_data_range("sh000001", target - timedelta(days=40), target)
+    assert [(row.date, row.close) for row in saved] == [(bar_date, 333)]
 
 
 @pytest.mark.parametrize("arch", ["single", "multi"])
@@ -2303,16 +2292,97 @@ def test_legacy_prepare_deletion_during_compression_cannot_rebind_request(db, ch
     assert db.get_conversation_summary(sid) is None
 
 
-@pytest.fixture
-def bundled_chat_stock_index(tmp_path, monkeypatch):
-    """Use the shipped catalogue, including real cross-stock short aliases."""
+_BUNDLED_INDEX_CACHE_KEYS = (
+    "_STOCK_INDEX_CACHE",
+    "_STOCK_CODE_LOOKUP_CACHE",
+    "_STOCK_CODE_CANDIDATES_CACHE",
+    "_ACTIVE_INDEX_ROWS_CACHE",
+    "_CHAT_INDEX_PAYLOAD_CACHE",
+    "_CHAT_STOCK_LOOKUP_CACHE",
+    "_REMOTE_INDEX_VALIDITY_CACHE",
+)
+
+
+def _freeze_value(value):
+    from types import MappingProxyType
+
+    if isinstance(value, dict):
+        return MappingProxyType({k: _freeze_value(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_value(v) for v in value)
+    if isinstance(value, set):
+        return frozenset(_freeze_value(v) for v in value)
+    return value
+
+
+def _prepare_frozen_snapshot(loader):
+    raw = {k: getattr(loader, k) for k in _BUNDLED_INDEX_CACHE_KEYS}
+    frozen = {}
+    for key, val in raw.items():
+        if key == "_CHAT_STOCK_LOOKUP_CACHE" and isinstance(val, dict):
+            frozen[key] = {
+                sub_k: (sub_v if sub_k == "index_rows" else _freeze_value(sub_v))
+                for sub_k, sub_v in val.items()
+            }
+        elif key == "_ACTIVE_INDEX_ROWS_CACHE" and isinstance(val, list):
+            frozen[key] = val  # 33 rows: deep-copied per test to keep list type
+        else:
+            frozen[key] = _freeze_value(val)
+    return frozen
+
+
+def _instantiate_isolated_snapshot(frozen):
+    import copy
+    from types import MappingProxyType
+
+    out = {}
+    for key, val in frozen.items():
+        if key == "_CHAT_STOCK_LOOKUP_CACHE" and isinstance(val, dict):
+            out[key] = MappingProxyType({
+                sub_k: (copy.deepcopy(sub_v) if sub_k == "index_rows" else sub_v)
+                for sub_k, sub_v in val.items()
+            })
+        elif key == "_ACTIVE_INDEX_ROWS_CACHE" and isinstance(val, list):
+            out[key] = copy.deepcopy(val)
+        else:
+            out[key] = val
+    return out
+
+
+@pytest.fixture(scope="module")
+def _bundled_stock_index_snapshot(tmp_path_factory):
+    """Parse and freeze the shipped 3.2MB stocks.index.json once per module."""
     from pathlib import Path
     from src.data import stock_index_loader
 
     bundled = Path(__file__).resolve().parents[1] / "apps/dsa-web/public/stocks.index.json"
+    absent = tmp_path_factory.mktemp("bundled_index_absent") / "absent.json"
+    orig_candidates = stock_index_loader.get_stock_index_candidate_paths
+    orig_remote = stock_index_loader.get_remote_stock_index_cache_path
     stock_index_loader.clear_stock_index_cache()
+    stock_index_loader.get_stock_index_candidate_paths = lambda: (bundled,)
+    stock_index_loader.get_remote_stock_index_cache_path = lambda: absent
+    try:
+        stock_index_loader.get_chat_stock_lookup()
+        stock_index_loader._load_active_index_rows()
+        snapshot = _prepare_frozen_snapshot(stock_index_loader)
+    finally:
+        stock_index_loader.get_stock_index_candidate_paths = orig_candidates
+        stock_index_loader.get_remote_stock_index_cache_path = orig_remote
+        stock_index_loader.clear_stock_index_cache()
+    return bundled, snapshot
+
+
+@pytest.fixture
+def bundled_chat_stock_index(tmp_path, monkeypatch, _bundled_stock_index_snapshot):
+    """Use the shipped catalogue, including real cross-stock short aliases."""
+    from src.data import stock_index_loader
+
+    bundled, snapshot = _bundled_stock_index_snapshot
     monkeypatch.setattr(stock_index_loader, "get_stock_index_candidate_paths", lambda: (bundled,))
     monkeypatch.setattr(stock_index_loader, "get_remote_stock_index_cache_path", lambda: tmp_path / "absent.json")
+    for key, val in _instantiate_isolated_snapshot(snapshot).items():
+        setattr(stock_index_loader, key, val)
     yield
     stock_index_loader.clear_stock_index_cache()
 

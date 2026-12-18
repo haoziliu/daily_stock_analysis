@@ -86,7 +86,7 @@ def test_build_review_prompt_without_vix_graceful():
     prompt = analyzer._build_review_prompt(overview, news=[])
 
     assert "## 市场波动率与情绪 (VIX)" not in prompt
-    assert "上证指数: 3000.00" in prompt
+    assert "上证指数 (000001): 3000.00" in prompt
 
 
 def test_us_profile_enriched_news_queries():
