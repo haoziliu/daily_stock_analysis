@@ -1528,15 +1528,12 @@ def stabilize_decision_with_structure(
         if flow_bias == "unavailable":
             if isinstance(fundamental_context, dict) and "capital_flow" in fundamental_context:
                 # Only markets/assets without any capital-flow provider skip this guard.
-                detected_market = detect_market(result.code)
                 flow_not_covered = flow_reason == "not_supported" and (
                     fundamental_context.get("market") in _UNCOVERED_CAPITAL_FLOW_MARKETS
-                    or detected_market in _UNCOVERED_CAPITAL_FLOW_MARKETS
+                    or detect_market(result.code) in _UNCOVERED_CAPITAL_FLOW_MARKETS
                     or _is_etf_code(result.code or "")
                 )
-                downgraded = False
                 if not flow_not_covered and (decision_type == "buy" or advice_decision_type == "buy"):
-                    downgraded = True
                     _downgrade_buy_without_capital_flow(
                         result,
                         language,
@@ -1555,17 +1552,6 @@ def stabilize_decision_with_structure(
                         flow_status=flow_reason,
                         record_reason=not flow_not_covered,
                         instrument_unsupported=flow_not_covered,
-                    )
-                if detected_market != "cn":
-                    logger.info(
-                        "[UPSTREAM_SYNC_OBSERVE] capital_flow_stability code=%s market=%s "
-                        "flow_reason=%s flow_not_covered=%s decision_before=%s downgraded=%s",
-                        result.code,
-                        detected_market,
-                        flow_reason,
-                        flow_not_covered,
-                        decision_type,
-                        downgraded,
                     )
             return
 
@@ -3420,10 +3406,6 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             return
 
         self._litellm_available = True
-        logger.info(
-            "[UPSTREAM_SYNC_OBSERVE] analyzer_native_transport_init default_timeout=%s",
-            getattr(config, "generation_backend_timeout_seconds", 60.0),
-        )
 
         # --- Channel / YAML path: build Router from pre-built model_list ---
         if self._has_channel_config(config):

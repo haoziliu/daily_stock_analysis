@@ -614,10 +614,6 @@ class LLMToolAdapter:
                 logger.error("Agent LLM: native transport rejected channel/YAML router config: %s", exc)
                 return
             self._router_has_merged_extra_body = True
-            logger.info(
-                "[UPSTREAM_SYNC_OBSERVE] agent_native_router_init mode=channel default_timeout=%s",
-                getattr(config, "generation_backend_timeout_seconds", 60.0),
-            )
             unique_models = list(dict.fromkeys(
                 e['litellm_params']['model'] for e in model_list
             ))
@@ -676,10 +672,6 @@ class LLMToolAdapter:
                 logger.error("Agent LLM: native transport rejected legacy router config: %s", exc)
                 return
             self._router_has_merged_extra_body = True
-            logger.info(
-                "[UPSTREAM_SYNC_OBSERVE] agent_native_router_init mode=legacy default_timeout=%s",
-                getattr(config, "generation_backend_timeout_seconds", 60.0),
-            )
             logger.info(
                 f"Agent LLM: Legacy Router initialized with {len(keys)} keys "
                 f"for {litellm_model}"

@@ -2348,13 +2348,6 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
 
         index_changes = self._get_directional_index_changes(overview)
         index_available = bool(index_changes)
-        if any(str(idx.code or "").strip().upper() in {"VIX", "^VIX"} for idx in overview.indices):
-            logger.info(
-                "[UPSTREAM_SYNC_OBSERVE] market_light_vix_exclusion region=%s directional_count=%d total_indices=%d",
-                self.region,
-                len(index_changes),
-                len(overview.indices),
-            )
         index_score = 50
         if index_available:
             avg_change = sum(index_changes) / len(index_changes)
@@ -2565,13 +2558,6 @@ Focus on index trend, liquidity, and sector rotation to shape the next-session t
                     vix_block = f"""## 市场波动率与情绪 (VIX)
 {vix_sentiment_text}
 - 提示：结合 VIX 波动率区间，在复盘中评估避险情绪、资金进攻意愿以及利率决议/宏观催化的潜在冲击。"""
-
-        if self.region == "us":
-            logger.info(
-                "[UPSTREAM_SYNC_OBSERVE] market_review_language region=%s review_language=%s",
-                self.region,
-                review_language,
-            )
 
         has_stats = self.profile.has_market_stats and overview.has_market_stats
         stats_block = ""

@@ -173,29 +173,28 @@
 
 | 序号 | 功能 / 补丁名称 | 所属模块 / 文件 | 改动类型 | 是否为临时 Workaround |
 | :--- | :--- | :--- | :--- | :--- |
-| **1** | 非 A 股跳过资金流风控校准 | `src/analyzer.py` | 算法风控 | 是（待上游完善海外风控） |
+| **1** | 非 A 股跳过资金流风控校准 | `src/analyzer.py` | 算法风控 | 已下线（Run #161 验证通过，已采纳上游 `#2799`/`#2800`） |
 | **2** | yfinance 多格式日期索引提取 | `data_provider/yfinance_fetcher.py` | 数据源兼容 | 否（防御性代码长期保留） |
-| **3** | 美股大盘复盘遵循中文配置 | `src/market_analyzer.py` | 语言与国际化 | 否（长期保留） |
+| **3** | 美股大盘复盘遵循中文配置 | `src/market_analyzer.py` | 语言与国际化 | 已下线（Run #161 验证通过，已采纳上游原生实现） |
 | **4** | 三种风险风格策略全链路演算 | `src/agent/risk_override.py`, `src/schemas/report_schema.py`, `src/analyzer.py` | 策略与 Schema | 否（核心定制特性） |
 | **5** | 大盘环境防护栏软化与徽章 | `src/daily_market_context_guardrail.py` | 风控与交互 | 否（核心定制特性） |
 | **6** | Vue 3 + Tailwind 独立静态看板 | `public/index.html` | 前端看板 | 否（独立应用） |
 | **7** | 非线性多维度综合评分 | `public/index.html`, `export_to_json.py` | 排序算法 | 否（核心定制特性） |
 | **8** | 60 天评分走势持久化与图表 | `export_to_json.py`, `public/score_history.json` | 数据与可视化 | 否（核心定制特性） |
 | **9** | 交易日流控与 Cloudflare 部署 | `main.py`, `export_to_json.py`, `.github/workflows/00-daily-analysis.yml` | CI/CD 与部署 | 否（基础设施扩展） |
-| **10** | LiteLLM / Router 默认超时兜底与全局超时继承 | `src/analyzer.py`, `src/agent/llm_adapter.py` | 异常防护 / 网络健壮性 | 是（已切换上游原生 HTTPX，观察中） |
+| **10** | 原生 LLM 传输超时兜底与全局超时继承 | `src/analyzer.py`, `src/agent/llm_adapter.py`, `tests/test_litellm_timeout.py` | 异常防护 / 网络健壮性 | 已适配上游原生 HTTPX（Run #161 验证通过，保留单次调用超时继承） |
 
 ---
 
-## 6. 上游同步临时观察点清单 (Upstream Sync Observation Checklist)
+## 6. 上游同步观察点验收归档 (Upstream Sync Verification Archive)
 
 > [!NOTE]
-> **同步基线**：`upstream/main` (`22b11ea4`, v3.36.0+)
-> 以下 4 项在本次上游同步中决定**先采纳上游原生实现**，并在代码中埋入了统一可检索的英文日志标记 **`[UPSTREAM_SYNC_OBSERVE]`**。
-> 请在下一次实际运行（本地或 GitHub Actions）后，在日志中检索 `[UPSTREAM_SYNC_OBSERVE]` 逐项核验；全部确认无异常后，可移除对应临时观察日志并将相关历史绕开方案正式标记为下线。
+> **同步基线**：`upstream/main` (`22b11ea4`, v3.36.0+) · **实跑验收**：GitHub Actions Run `#161`（`2026-12-19`，commit `7a173703`）
+> 以下 4 项已在真实运行日志中逐项验收通过，临时 `[UPSTREAM_SYNC_OBSERVE]` 日志均已清理，正式采纳上游原生实现：
 
-| 编号 | 原本地定制项 | 埋点日志标记 & 位置 | 下次运行验收标准 | 异常处理预案 |
-| :--- | :--- | :--- | :--- | :--- |
-| **O1** | **1.1 非 A 股资金流风控跳过** | `[UPSTREAM_SYNC_OBSERVE] capital_flow_stability`<br>位置：[`src/analyzer.py`](file:///c:/Users/Admin/Project/daily_stock_analysis/src/analyzer.py) (`stabilize_decision_with_structure`) | 1. 美股（`us`）及 ETF 出现 `flow_reason=not_supported` 时 `flow_not_covered=True` 且 `downgraded=False`，买入结论与评分被保留。<br>2. **重点关注港股（`hk`）**：上游 `_UNCOVERED_CAPITAL_FLOW_MARKETS` 未包含 `hk`，观察港股是否因无资金流源被误降级（`downgraded=True`）。 | 若港股被误降级，在 `src/analyzer.py` 的 `_UNCOVERED_CAPITAL_FLOW_MARKETS` 中追加 `"hk"`。 |
-| **O2** | **1.4 LiteLLM / Router 超时兜底** | `[UPSTREAM_SYNC_OBSERVE] analyzer_native_transport_init` / `agent_native_router_init`<br>位置：[`src/analyzer.py`](file:///c:/Users/Admin/Project/daily_stock_analysis/src/analyzer.py)、[`src/agent/llm_adapter.py`](file:///c:/Users/Admin/Project/daily_stock_analysis/src/agent/llm_adapter.py) | 1. 上游原生 HTTPX + SSE 传输引擎正常初始化并完成整轮分析，无 `litellm` 缺失报错。<br>2. `default_timeout` 正确继承 `GENERATION_BACKEND_TIMEOUT_SECONDS`，无单股长时间挂死拖垮整轮 CI 的情况。 | 若原生引擎某渠道出现挂起或兼容问题，可在 `dispatch_completion` / `src/llm/` 层针对性收紧 `read` 超时或补充兜底。 |
-| **O3** | **1.3 美股大盘复盘语言遵循配置** | `[UPSTREAM_SYNC_OBSERVE] market_review_language`<br>位置：[`src/market_analyzer.py`](file:///c:/Users/Admin/Project/daily_stock_analysis/src/market_analyzer.py) (`_build_review_prompt`) | 美股大盘复盘日志输出 `region=us review_language=zh`（在 `REPORT_LANGUAGE=zh` 配置下），且最终复盘报告为中文。 | 若再次被强行切为英文，恢复 `_get_review_language()` 的强制中文覆盖。 |
-| **O4** | **2.2 Market Light 排除 VIX 污染** | `[UPSTREAM_SYNC_OBSERVE] market_light_vix_exclusion`<br>位置：[`src/market_analyzer.py`](file:///c:/Users/Admin/Project/daily_stock_analysis/src/market_analyzer.py) (`_build_market_light_scores`) | 当美股指数包含 `VIX`/`^VIX` 时，日志显示 `directional_count < total_indices`（VIX 已被上游 `_get_directional_index_changes` 排除），且本地权重归一化仍正常生效（美股普涨日可正常绿灯）。 | 若上游变更 `_get_directional_index_changes` 过滤规则导致 VIX 混入，恢复本地 `_is_equity_index` 过滤。 |
+| 编号 | 原本地定制项 | Run `#161` 实跑证据 | 验收状态 |
+| :--- | :--- | :--- | :--- |
+| **O1** | **1.1 非 A 股资金流风控跳过** | 全部美股命中 `flow_reason=not_supported flow_not_covered=True downgraded=False`（注：若未来新增港股且被误降级，可在 `_UNCOVERED_CAPITAL_FLOW_MARKETS` 中追加 `"hk"`） | ✅ 已验收并采纳上游 |
+| **O2** | **1.4 LiteLLM / Router 超时兜底** | 原生 HTTPX 引擎正常启动（`传输模式: native`，`default_timeout=60`），遇到 Google 503 / 读超时均在 60s 内干净断开并触发 fallback，未发生长挂死；保留单次调用 `GENERATION_BACKEND_TIMEOUT_SECONDS` 继承兜底 | ✅ 已验收并采纳上游 |
+| **O3** | **1.3 美股大盘复盘语言遵循配置** | `region=us review_language=zh`，稳定输出中文 | ✅ 已验收并采纳上游 |
+| **O4** | **2.2 Market Light 排除 VIX 污染** | `directional_count=3 total_indices=4`，上游 `_get_directional_index_changes` 精准排除 VIX，且本地权重归一化与 VIX 情绪 Prompt 块继续保留生效 | ✅ 已验收并采纳上游 |
